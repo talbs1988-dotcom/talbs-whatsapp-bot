@@ -37,6 +37,14 @@ import { fileURLToPath } from "node:url";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import qrcode from "qrcode";
 
+// הגנה מקריסה (21.12.26): הודעת קבוצה שלא פוענחה גורמת ל-Baileys לבקש שליחה חוזרת,
+// וואטסאפ עונים "bad-request". בלי הטיפול הזה כל התהליך נופל, ובכל עלייה
+// אותה הודעה מגיעה שוב, כך שהעוזר נכנס ללולאת קריסות ולא עונה בכלל.
+// כאן השגיאה נרשמת בלוג והעוזר ממשיך לרוץ.
+process.on("unhandledRejection", (err) => {
+  console.error("[guard] unhandledRejection (ממשיכים לרוץ):", err?.message || err);
+});
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -1845,7 +1853,11 @@ async function startBaileys() {
         : Math.min(60000, 3000 * 2 ** Math.min(5, baileysReconnectAttempts));
       setTimeout(() => {
         driftRecoveryInProgress = false;
-        startBot();
+        // אם החיבור מחדש נכשל, מפעילים מחדש את כל העוזר (launchd מרים אותו),
+        // כדי שלא יישאר דלוק אבל תקוע ב"מתחבר מחדש".
+        startBot().catch((e) =>
+          restartProcess("reconnect failed: " + (e?.message || e)),
+        );
       }, delay);
     }
   });
